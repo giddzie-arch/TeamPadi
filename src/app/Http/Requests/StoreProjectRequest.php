@@ -18,6 +18,7 @@ class StoreProjectRequest extends FormRequest
             'name'        => ['required', 'string', 'min:3', 'max:100'],
             'description' => ['nullable', 'string', 'max:1000'],
             'status'      => ['sometimes', Rule::in(['draft', 'in_progress', 'completed'])],
+            'methodology' => ['nullable', Rule::in(['kanban', 'scrum', 'waterfall', 'simple'])],
         ];
     }
 }

@@ -53,11 +53,18 @@ export const SummaryCards: React.FC<{
 }> = ({ projects, onCardClick }) => {
   const stats = computeStats(projects);
 
-  const cards: { label: string; value: number; accent: string; bg: string; filter: ProjectFilter }[] = [
-    { label: 'Active Projects', value: stats.totalProjects, accent: 'text-blue-600', bg: 'bg-blue-50', filter: 'all' },
-    { label: 'Total Tasks', value: stats.totalTasks, accent: 'text-violet-600', bg: 'bg-violet-50', filter: 'tasks' },
-    { label: 'Completed', value: stats.done, accent: 'text-green-600', bg: 'bg-green-50', filter: 'completed' },
-    { label: 'Overdue', value: stats.overdue, accent: 'text-red-600', bg: 'bg-red-50', filter: 'overdue' },
+  const cards: {
+    label: string;
+    value: number;
+    accent: string;
+    bg: string;
+    filter: ProjectFilter;
+    hint: string;
+  }[] = [
+    { label: 'Active Projects', value: stats.totalProjects, accent: 'text-blue-600', bg: 'bg-blue-50', filter: 'all', hint: 'View all projects' },
+    { label: 'Total Tasks', value: stats.totalTasks, accent: 'text-violet-600', bg: 'bg-violet-50', filter: 'tasks', hint: 'See all tasks' },
+    { label: 'Completed', value: stats.done, accent: 'text-green-600', bg: 'bg-green-50', filter: 'completed', hint: 'See completions' },
+    { label: 'Overdue', value: stats.overdue, accent: 'text-red-600', bg: 'bg-red-50', filter: 'overdue', hint: 'See overdue' },
   ];
 
   return (
@@ -72,6 +79,9 @@ export const SummaryCards: React.FC<{
           <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{c.label}</p>
           <p className={`text-3xl font-bold mt-1 ${c.accent}`}>{c.value}</p>
           <div className={`mt-2 h-1.5 rounded-full ${c.bg} w-10 group-hover:w-16 transition-all`} />
+          <span className="mt-1.5 inline-block text-[11px] font-semibold text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
+            {c.hint} →
+          </span>
         </button>
       ))}
     </div>
