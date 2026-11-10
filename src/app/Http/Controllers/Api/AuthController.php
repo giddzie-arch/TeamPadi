@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Organization;
+use App\Models\Invitation;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,8 @@ class AuthController extends Controller
             'name'                  => 'required|string|max:255',
             'email'                 => 'required|string|email|max:255|unique:users',
             'password'              => 'required|string|min:6|confirmed',
-            'company_name'          => 'required|string|max:255',
+            'invitation_token'      => 'nullable|string|exists:invitations,token',
+            'company_name'          => 'required_without:invitation_token|string|max:255',
             'industry'              => 'nullable|string|max:255',
             'team_size'             => 'nullable|string|max:50',
             'default_methodology'   => 'nullable|in:kanban,scrum,waterfall,simple',
@@ -25,12 +27,9 @@ class AuthController extends Controller
 
         // Wrap in a transaction so either both user and organization are created or neither is
         $result = DB::transaction(function () use ($fields) {
-            $organization = Organization::create([
-                'name'                => $fields['company_name'],
-                'industry'            => $fields['industry'] ?? null,
-                'team_size'           => $fields['team_size'] ?? '1-5',
-                'default_methodology' => $fields['default_methodology'] ?? 'kanban',
-            ]);
+            $invitation = !empty($fields['invitation_token'])
+                ? Invitation::where('token', $fields['invitation_token'])->first()
+                : null;
 
             $user = User::create([
                 'name'     => $fields['name'],
@@ -38,8 +37,23 @@ class AuthController extends Controller
                 'password' => $fields['password'],
             ]);
 
-            // Assign registering user as organization owner
-            $organization->users()->attach($user->id, ['role' => 'owner']);
+            if ($invitation) {
+                // Invited user joins the existing organization with the invited role (never owner)
+                $organization = $invitation->organization;
+                $organization->users()->attach($user->id, ['role' => $invitation->role]);
+                $invitation->update(['accepted_at' => now()]);
+            } else {
+                // Self-registration: the user creates and owns a new organization
+                $organization = Organization::create([
+                    'name'                => $fields['company_name'],
+                    'industry'            => $fields['industry'] ?? null,
+                    'team_size'           => $fields['team_size'] ?? '1-5',
+                    'default_methodology' => $fields['default_methodology'] ?? 'kanban',
+                ]);
+
+                // Assign registering user as organization owner
+                $organization->users()->attach($user->id, ['role' => 'owner']);
+            }
 
             return [
                 'user'         => $user->load('organizations'),

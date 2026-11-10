@@ -17,10 +17,15 @@ class Task extends Model
         'status',
         'priority',
         'due_date',
+        'story_points',
+        'depends_on',
+        'sprint_id',
+        'completed_by',
     ];
 
     protected $casts = [
         'due_date' => 'date',
+        'story_points' => 'integer',
     ];
 
     public function project(): BelongsTo
@@ -31,5 +36,20 @@ class Task extends Model
     public function assignee(): BelongsTo
     {
         return $this->belongsTo(User::class, 'assigned_to');
+    }
+
+    public function prerequisite(): BelongsTo
+    {
+        return $this->belongsTo(Task::class, 'depends_on');
+    }
+
+    public function sprint(): BelongsTo
+    {
+        return $this->belongsTo(Sprint::class);
+    }
+
+    public function completedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
     }
 }

@@ -43,6 +43,15 @@ services:
     networks:
       - project_api_net
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: project_mailpit
+    restart: unless-stopped
+    ports:
+      - "8025:8025" # Web UI
+      - "1025:1025" # SMTP port
+    networks:
+      - project_api_net  # use your existing docker network name
   db:
     image: mysql:8.0
     container_name: project_api_db

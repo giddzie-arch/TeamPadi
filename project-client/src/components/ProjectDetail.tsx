@@ -1,24 +1,38 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Plus, Timer, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Timer, Pencil, RefreshCw } from 'lucide-react';
 import api from '../api/client';
-import type { Project, Task } from '../types';
+import type { Methodology, Project, Task } from '../types';
+import { methodologyOf } from '../lib/methodologies';
+import { ConfettiBurst } from './ConfettiBurst';
+import { MethodologyBanner } from './MethodologyBanner';
+import { KanbanBoard } from './KanbanBoard';
+import { ScrumBoard } from './ScrumBoard';
+import { WaterfallView } from './WaterfallView';
+import { SimpleView } from './SimpleView';
 
 interface ProjectDetailProps {
   project: Project;
   onBack: () => void;
   onProjectUpdated: () => void;
+  canManage: boolean;
+  userRole: 'owner' | 'admin' | 'member';
+  currentUserId?: number | null;
 }
 
 interface Member {
   id: number;
   name: string;
   email: string;
+  role?: 'owner' | 'admin' | 'member';
 }
 
 export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   project,
   onBack,
   onProjectUpdated,
+  canManage,
+  userRole,
+  currentUserId,
 }) => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -29,6 +43,25 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Reassignment w/ reason flow
+  const [pendingReassign, setPendingReassign] = useState<{
+    taskId: number;
+    task: Task;
+    member: Member | null;
+  } | null>(null);
+  const [reassignReason, setReassignReason] = useState('');
+  const [reassignError, setReassignError] = useState('');
+  const [reassigning, setReassigning] = useState(false);
+  const [successFlash, setSuccessFlash] = useState('');
+  const [celebrationId, setCelebrationId] = useState(0);
+
+  // Project (name/description/status) editing
+  const [editingProject, setEditingProject] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftDesc, setDraftDesc] = useState('');
+  const [draftStatus, setDraftStatus] = useState<Project['status']>(project.status);
+  const [savingProject, setSavingProject] = useState(false);
 
   const fetchTasks = async () => {
     try {
@@ -74,32 +107,71 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     }
   };
 
-  const handleStatusChange = async (taskId: number, newStatus: Task['status']) => {
+  const handleSaveProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftName.trim()) return;
+    setSavingProject(true);
+    setError('');
     try {
-      const { data } = await api.patch<Task>(`/tasks/${taskId}`, { status: newStatus });
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? data : t)));
+      await api.put(`/projects/${project.id}`, {
+        name: draftName.trim(),
+        description: draftDesc.trim() || null,
+        status: draftStatus,
+      });
+      setEditingProject(false);
       onProjectUpdated();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update task.');
+      setError(err.response?.data?.message || 'Failed to update project.');
+    } finally {
+      setSavingProject(false);
     }
   };
 
-  const handleReassign = async (taskId: number, member: Member | null) => {
+  // Step 1: owner picks a member — the reassignment is only performed after a reason is given
+  const handleReassign = (taskId: number, member: Member | null) => {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task || member?.id === task.assigned_to) return;
+    setPendingReassign({ taskId, task, member });
+    setReassignReason('');
+    setReassignError('');
+  };
+
+  // Step 2: send it to the API with the mandatory reason
+  const confirmReassign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingReassign) return;
+
+    const { taskId, member } = pendingReassign;
+    const reason = reassignReason.trim();
+    if (!reason) {
+      setReassignError('A reason is required for reassigning a task.');
+      return;
+    }
+
     const previous = tasks;
+    setReassigning(true);
+    setReassignError('');
+    // Optimistic update
     setTasks((prev) => prev.map((t) => (t.id === taskId ? {
       ...t,
       assigned_to: member?.id ?? null,
       assignee: member ?? null,
     } : t)));
     try {
-      const { data } = await api.patch<Task>(`/tasks/${taskId}`, {
+      const { data } = await api.post<{ task: Task; message: string }>(`/tasks/${taskId}/reassign`, {
         assigned_to: member?.id ?? null,
+        reason,
       });
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? data : t)));
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? data.task : t)));
+      setPendingReassign(null);
+      setSuccessFlash(data.message || 'Task reassigned. Notification sent.');
+      window.setTimeout(() => setSuccessFlash(''), 4000);
       onProjectUpdated();
     } catch (err: any) {
       setTasks(previous);
-      setError(err.response?.data?.message || 'Failed to reassign task.');
+      setReassignError(err.response?.data?.message || 'Failed to reassign task.');
+    } finally {
+      setReassigning(false);
     }
   };
 
@@ -113,22 +185,32 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
     }
   };
 
+  const methodology = methodologyOf(project.methodology);
+
+  const refreshBoards = async () => {
+    await fetchTasks();
+    onProjectUpdated();
+  };
+
+  const handleSwitchMethodology = async (m: Methodology) => {
+    setError('');
+    try {
+      await api.put(`/projects/${project.id}`, {
+        name: project.name,
+        description: project.description,
+        status: project.status,
+        methodology: m,
+      });
+      onProjectUpdated();
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to switch methodology.');
+    }
+  };
+
   const done = tasks.filter((t) => t.status === 'done').length;
   const inProgress = tasks.filter((t) => t.status === 'in_progress').length;
   const todo = tasks.filter((t) => t.status === 'todo').length;
   const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
-
-  const statusStyles: Record<Task['status'], string> = {
-    done: 'bg-green-50 text-green-700 border-green-200',
-    in_progress: 'bg-blue-50 text-blue-700 border-blue-200',
-    todo: 'bg-gray-50 text-gray-600 border-gray-200',
-  };
-
-  const priorityStyles: Record<Task['priority'], string> = {
-    high: 'bg-red-100 text-red-700',
-    medium: 'bg-amber-100 text-amber-800',
-    low: 'bg-gray-100 text-gray-600',
-  };
 
   return (
     <div className="space-y-6">
@@ -141,19 +223,87 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         Back to Projects
       </button>
 
-      {/* Project header */}
+      {/* Project header — editable by owner/admin */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-xl font-bold text-gray-900">{project.name}</h2>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase bg-blue-100 text-blue-700">
-                {project.status.replace('_', ' ')}
-              </span>
-            </div>
-            <p className="text-xs text-gray-500 mt-1 max-w-xl">
-              {project.description || 'No description provided.'}
-            </p>
+          <div className="min-w-0 flex-1">
+            {editingProject ? (
+              <form
+                onSubmit={handleSaveProject}
+                className="space-y-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  placeholder="Project name"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                <textarea
+                  rows={2}
+                  value={draftDesc}
+                  onChange={(e) => setDraftDesc(e.target.value)}
+                  placeholder="Description"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm resize-none focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wide text-gray-400 mb-1">Status</label>
+                  <select
+                    value={draftStatus}
+                    onChange={(e) => setDraftStatus(e.target.value as Project['status'])}
+                    className="w-full sm:w-52 px-3 py-2 border border-gray-300 rounded-md text-sm bg-white"
+                  >
+                    <option value="draft">Draft</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingProject}
+                    className="px-3.5 py-1.5 bg-blue-600 text-white rounded-md text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {savingProject ? 'Saving...' : 'Save changes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProject(false)}
+                    disabled={savingProject}
+                    className="px-3.5 py-1.5 rounded-md text-xs font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-xl font-bold text-gray-900">{project.name}</h2>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase bg-blue-100 text-blue-700">
+                    {project.status.replace('_', ' ')}
+                  </span>
+                  {canManage && (
+                    <button
+                      onClick={() => {
+                        setDraftName(project.name);
+                        setDraftDesc(project.description ?? '');
+                        setDraftStatus(project.status);
+                        setEditingProject(true);
+                      }}
+                      title="Edit project name and description"
+                      className="text-gray-400 hover:text-blue-600 transition-colors"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 mt-1 max-w-xl">
+                  {project.description || 'No description provided.'}
+                </p>
+              </>
+            )}
           </div>
 
           {/* Tidy stat row */}
@@ -181,11 +331,15 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
         </div>
       </div>
 
+      {successFlash && (
+        <div className="bg-green-50 text-green-700 p-3 rounded-md text-sm border border-green-200">{successFlash}</div>
+      )}
       {error && (
         <div className="bg-red-50 text-red-700 p-3 rounded-md text-sm border border-red-200">{error}</div>
       )}
 
-      {/* Add task — clean two-row layout */}
+      {/* Add task — owner/admin only, clean two-row layout */}
+      {canManage && (
       <form onSubmit={handleCreateTask} className="bg-white rounded-xl border border-gray-200 shadow-sm p-4 space-y-3">
         <div className="flex gap-2">
           <input
@@ -235,100 +389,175 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
           </select>
         </div>
       </form>
+      )}
+      {!canManage && (
+        <p className="text-[11px] text-gray-400">
+          Task creation is limited to project owners and admins.
+        </p>
+      )}
 
-      {/* Task list — lined up */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm divide-y divide-gray-100 overflow-hidden">
-        <div className="px-5 py-3 bg-gray-50 border-b border-gray-100 text-[11px] font-semibold text-gray-500 uppercase tracking-wide">
-          Tasks ({tasks.length})
-        </div>
+      {/* Methodology container — grid driven by project.methodology */}
+      <div className="space-y-4">
+        <MethodologyBanner
+          methodology={methodology}
+          projectName={project.name}
+          projectId={project.id}
+          userRole={userRole}
+          hasAssignments={currentUserId != null && tasks.some((t) => t.assignee?.id === currentUserId)}
+          onSwitchMethodology={canManage ? handleSwitchMethodology : undefined}
+        />
 
         {loading ? (
-          <div className="py-10 text-center text-sm text-gray-400">Loading tasks...</div>
-        ) : tasks.length === 0 ? (
-          <div className="py-10 text-center text-sm text-gray-400">
-            No tasks yet — add the first one above.
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm py-10 text-center text-sm text-gray-400">
+            Loading workspace...
           </div>
         ) : (
-          tasks.map((task) => {
-            const overdue = task.status !== 'done' && task.due_date && new Date(task.due_date) < new Date();
-            return (
-              <div
-                key={task.id}
-                className="px-5 py-3 flex items-center gap-3 hover:bg-gray-50/60 transition-colors"
-              >
-                {/* Status */}
-                <select
-                  value={task.status}
-                  onChange={(e) => handleStatusChange(task.id, e.target.value as Task['status'])}
-                  className={`text-[11px] font-semibold rounded border px-2 py-1 ${statusStyles[task.status]}`}
-                >
-                  <option value="todo">To Do</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="done">Done</option>
-                </select>
-
-                {/* Title */}
-                <span
-                  className={`flex-1 text-sm truncate ${
-                    task.status === 'done' ? 'line-through text-gray-400' : 'text-gray-800 font-medium'
-                  }`}
-                >
-                  {task.title}
-                </span>
-
-                {/* Reassign */}
-                <select
-                  value={task.assigned_to ?? ''}
-                  onChange={(e) => {
-                    const id = Number(e.target.value);
-                    const member = members.find((m) => m.id === id) ?? null;
-                    handleReassign(task.id, member);
-                  }}
-                  title="Reassign task"
-                  className="text-[11px] rounded-full border border-gray-200 px-2.5 py-1 bg-white text-gray-700 max-w-[140px] truncate hover:border-blue-400 transition-colors"
-                >
-                  <option value="">Unassigned</option>
-                  {task.assignee && (
-                    <option value={task.assignee.id}>
-                      {task.assignee.name}
-                    </option>
-                  )}
-                  {members
-                    .filter((m) => m.id !== task.assigned_to)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
-                    ))}
-                </select>
-
-                {/* Priority */}
-                <span className={`text-[10px] px-2 py-0.5 rounded font-medium ${priorityStyles[task.priority]}`}>
-                  {task.priority}
-                </span>
-
-                {/* Due date */}
-                {task.due_date && (
-                  <span
-                    className={`text-[11px] flex items-center gap-1 shrink-0 ${
-                      overdue ? 'text-red-500 font-semibold' : 'text-gray-400'
-                    }`}
-                  >
-                    <Timer size={11} />
-                    {new Date(task.due_date).toLocaleDateString()}
-                  </span>
-                )}
-
-                <button
-                  onClick={() => handleDeleteTask(task.id)}
-                  className="text-gray-300 hover:text-red-500 transition-colors"
-                  title="Delete task"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            );
-          })
+          <>
+            {methodology === 'kanban' && (
+              <KanbanBoard
+                projectId={project.id}
+                tasks={tasks}
+                members={members}
+                canManage={canManage}
+                currentUserId={currentUserId}
+                onTasksChanged={refreshBoards}
+                onDelete={canManage ? (id) => handleDeleteTask(id) : undefined}
+                onReassign={canManage ? (id, member) => handleReassign(id, member) : undefined}
+                onTaskCompleted={() => setCelebrationId((prev) => prev + 1)}
+              />
+            )}
+            {methodology === 'scrum' && (
+              <ScrumBoard
+                projectId={project.id}
+                tasks={tasks}
+                members={members}
+                canManage={canManage}
+                currentUserId={currentUserId}
+                onTasksChanged={refreshBoards}
+                onDelete={canManage ? (id) => handleDeleteTask(id) : undefined}
+                onReassign={canManage ? (id, member) => handleReassign(id, member) : undefined}
+                onTaskCompleted={() => setCelebrationId((prev) => prev + 1)}
+              />
+            )}
+            {methodology === 'waterfall' && (
+              <WaterfallView
+                projectId={project.id}
+                tasks={tasks}
+                members={members}
+                canManage={canManage}
+                currentUserId={currentUserId}
+                onTasksChanged={refreshBoards}
+                onDelete={canManage ? (id) => handleDeleteTask(id) : undefined}
+                onReassign={canManage ? (id, member) => handleReassign(id, member) : undefined}
+                onTaskCompleted={() => setCelebrationId((prev) => prev + 1)}
+              />
+            )}
+            {methodology === 'simple' && (
+              <SimpleView
+                projectId={project.id}
+                tasks={tasks}
+                members={members}
+                canManage={canManage}
+                currentUserId={currentUserId}
+                onTasksChanged={refreshBoards}
+                onDelete={canManage ? (id) => handleDeleteTask(id) : undefined}
+                onReassign={canManage ? (id, member) => handleReassign(id, member) : undefined}
+                onTaskCompleted={() => setCelebrationId((prev) => prev + 1)}
+              />
+            )}
+          </>
         )}
       </div>
+
+      {/* Reassignment reason modal */}
+      {pendingReassign && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={confirmReassign}
+            className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-lg bg-blue-100 flex items-center justify-center">
+                <RefreshCw size={18} className="text-blue-600" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-gray-900">Reassign task</h3>
+                <p className="text-xs text-gray-500 truncate max-w-[320px]">{pendingReassign.task.title}</p>
+              </div>
+            </div>
+
+            <div className="bg-gray-50 border border-gray-100 rounded-md px-3 py-2 text-xs text-gray-600">
+              {pendingReassign.task.assignee ? (
+                <>
+                  Currently assigned to:{' '}
+                  <span className="font-semibold">{pendingReassign.task.assignee.name}</span>
+                </>
+              ) : (
+                'Currently unassigned'
+              )}
+              {' → '}
+              {pendingReassign.member ? (
+                <span className="font-semibold">{pendingReassign.member.name}</span>
+              ) : (
+                'Unassigned'
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="reassign-reason" className="block text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                Reason <span className="text-red-500">*</span>
+              </label>
+              <textarea
+                id="reassign-reason"
+                required
+                rows={3}
+                autoFocus
+                value={reassignReason}
+                onChange={(e) => setReassignReason(e.target.value)}
+                placeholder="e.g. Team member is on leave, worked better in this area, workload rebalancing..."
+                className="mt-1.5 w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+              />
+              <p className="mt-1.5 text-[11px] text-gray-400">
+                This reason will be forwarded to the current assignee before the change. The new assignee
+                will also get an assignment notification.
+              </p>
+            </div>
+
+            {reassignError && (
+              <div className="p-2.5 bg-red-50 text-red-700 text-xs rounded border border-red-200">
+                {reassignError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingReassign(null)}
+                disabled={reassigning}
+                className="px-4 py-2 rounded-md text-xs font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reassigning || !reassignReason.trim()}
+                className="px-4 py-2 bg-blue-600 text-white rounded-md text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+              >
+                {reassigning ? 'Reassigning...' : 'Confirm reassignment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Confectionary celebrating task completion */}
+      {celebrationId > 0 && (
+        <ConfettiBurst
+          id={celebrationId}
+          message="Task completed! Nice work — the team has been notified."
+          onDone={() => setCelebrationId(0)}
+        />
+      )}
     </div>
   );
 };

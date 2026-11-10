@@ -7,12 +7,15 @@ export interface User {
   updated_at: string;
 }
 
-export interface Task {
+export type Methodology = 'kanban' | 'scrum' | 'waterfall' | 'simple';
+
+export interface Sprint {
   id: number;
   project_id: number;
-  title: string;
-  is_completed: boolean;
-  due_date: string | null;
+  name: string;
+  starts_at: string | null;
+  ends_at: string | null;
+  completed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -23,7 +26,9 @@ export interface Project {
   name: string;
   description: string | null;
   status: 'draft' | 'in_progress' | 'completed';
+  methodology: Methodology | null;
   tasks?: Task[];
+  sprints?: Sprint[];
   user?: {
     id: number;
     name: string;
@@ -56,6 +61,16 @@ export interface Task {
   title: string;
   status: 'todo' | 'in_progress' | 'done';
   priority: 'low' | 'medium' | 'high';
+  story_points: number | null;
+  depends_on: number | null;
+  prerequisite?: Task | null;
+  sprint_id: number | null;
+  completed_by?: {
+    /** the user who marked this task done — present on completed tasks */
+    id: number;
+    name: string;
+    email: string;
+  } | null;
   due_date: string | null;
   created_at: string;
   updated_at: string;

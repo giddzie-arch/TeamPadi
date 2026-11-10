@@ -17,6 +17,7 @@ class Project extends Model
         'name',
         'description',
         'status',
+        'methodology',
     ];
 
     public function user(): BelongsTo
@@ -28,6 +29,12 @@ class Project extends Model
     {
         return $this->hasMany(Task::class);
     }
+
+    public function sprints(): HasMany
+    {
+        return $this->hasMany(Sprint::class)->latest();
+    }
+
     public function organization(): BelongsTo
 {
     return $this->belongsTo(Organization::class);

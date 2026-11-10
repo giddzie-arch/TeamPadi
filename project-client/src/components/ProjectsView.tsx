@@ -13,6 +13,8 @@ interface ProjectsViewProps {
   onOpenProject: (p: Project) => void;
   onDeleteProject: (id: number) => void;
   canManage: boolean;
+  /** current user id — used to show personal involvement on cards */
+  userId?: number | null;
 }
 
 const nearestDeadline = (tasks: Task[] | undefined): Date | null => {
@@ -53,6 +55,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenProject,
   onDeleteProject,
   canManage,
+  userId = null,
 }) => {
   const now = new Date();
 
@@ -115,6 +118,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
             const deadline = nearestDeadline(tasks);
             const members = membersOf(p);
+            const myTasksInView = userId != null
+              ? tasks.filter((t) => t.assignee?.id === userId).length
+              : 0;
             const overdue = tasks.filter(
               (t) => t.status !== 'done' && t.due_date && new Date(t.due_date) < now,
             ).length;
@@ -211,6 +217,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         title="Delete project"
                       >
                         ✕
+                      </button>
+                    )}
+                    {!canManage && myTasksInView > 0 && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenProject(p);
+                        }}
+                        className="text-[10px] px-2.5 py-1.5 rounded-md font-semibold bg-slate-900 text-white hover:bg-slate-700 transition-colors"
+                        title="View the general project overview"
+                      >
+                        View overview
                       </button>
                     )}
                     <span className="text-gray-300 text-xs">›</span>

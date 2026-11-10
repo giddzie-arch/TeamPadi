@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Flame, Star, Medal, Trophy, Sparkles, Crown, Zap, Lock, PartyPopper } from 'lucide-react';
 import type { Project } from '../types';
 import {
@@ -21,22 +21,79 @@ const ICONS: Record<string, React.ElementType> = {
   zap: Zap,
 };
 
-interface MilestonesProps {
-  projects: Project[];
+export interface MilestoneMember {
+  id: number;
+  name: string;
+  role?: string;
 }
 
-export const Milestones: React.FC<MilestonesProps> = ({ projects }) => {
-  const stats = computeStats(projects);
-  const steps = evaluateMilestones(projects);
-  const xp = xpFromStats(projects);
+interface MilestonesProps {
+  projects: Project[];
+  currentUserId: number | null;
+  /** owners see everyone's achievements via this list */
+  teamMembers?: MilestoneMember[];
+}
+
+/** Projects scoped to a specific member's account (their assigned tasks only) */
+const projectsForUser = (projects: Project[], userId: number | null): Project[] =>
+  projects
+    .map((p) => ({ ...p, tasks: (p.tasks ?? []).filter((t) => t.assignee?.id === userId) }))
+    .filter((p) => (p.tasks ?? []).length > 0);
+
+export const Milestones: React.FC<MilestonesProps> = ({
+  projects,
+  currentUserId,
+  teamMembers = [],
+}) => {
+  const isOwnerView = teamMembers.length > 0;
+  const [selectedUserId, setSelectedUserId] = useState<number | null>(currentUserId);
+
+  // Owners may switch between accounts; members are locked to their own account
+  const userId = isOwnerView ? selectedUserId : currentUserId;
+  const scope = projectsForUser(projects, userId ?? null);
+  const stats = computeStats(scope);
+  const steps = evaluateMilestones(scope);
+  const xp = xpFromStats(scope);
   const lvl = levelFromXp(xp);
   const unlocked = steps.filter((s) => s.unlocked).length;
+  const selectedName = userId == null
+    ? 'Unassigned work'
+    : teamMembers.find((m) => m.id === userId)?.name ?? 'You';
 
   return (
     <div className="space-y-6">
+      {/* Owner: pick whose account's achievements to inspect */}
+      {isOwnerView && (
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-gray-700 uppercase tracking-wide">
+              Team member achievements
+            </p>
+            <p className="text-[11px] text-gray-400 mt-0.5">
+              Milestones and XP are tracked per user account.
+            </p>
+          </div>
+          <select
+            value={userId ?? ''}
+            onChange={(e) => setSelectedUserId(e.target.value ? Number(e.target.value) : null)}
+            className="px-3 py-2 border border-gray-300 rounded-md text-xs font-medium bg-white text-gray-700 max-w-[220px]"
+          >
+            {teamMembers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.role ? ` (${m.role})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* Level card */}
       <div className="bg-slate-900 rounded-xl shadow-sm overflow-hidden">
         <div className="p-6">
+          <p className="text-[11px] text-blue-300 uppercase tracking-widest font-semibold mb-3">
+            Account: {selectedName}
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-6">
             <div className="flex items-center gap-5">
               {/* Level medal ring */}
@@ -158,7 +215,7 @@ export const Milestones: React.FC<MilestonesProps> = ({ projects }) => {
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
         <h3 className="text-sm font-semibold text-gray-800 mb-4 flex items-center gap-2">
           <PartyPopper size={16} className="text-pink-500" />
-          Your Work Momentum
+          {isOwnerView ? `${selectedName}'s Work Momentum` : 'Your Work Momentum'}
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[

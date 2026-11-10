@@ -9,11 +9,12 @@ import { ScheduleMeeting } from './ScheduleMeeting';
 import { UserSettings } from './UserSettings';
 import { ProjectsView, type ProjectFilter } from './ProjectsView';
 import { ProjectDetail } from './ProjectDetail';
+import { MyTasks } from './MyTasks';
 import { Methodologies } from './Methodologies';
-import { Milestones } from './Milestones';
+import { Milestones, type MilestoneMember } from './Milestones';
 import { SummaryCards, StatusDonut, PriorityBars } from './ActivityCharts';
 import { levelFromXp, xpFromStats, levelTitle } from '../lib/gamification';
-import { Plus, Trophy } from 'lucide-react';
+import { Plus, Trophy, ArrowLeft } from 'lucide-react';
 
 interface DashboardProps {
   onLogout: () => void;
@@ -30,6 +31,9 @@ const VIEW_TITLES: Record<ViewKey, string> = {
   milestones: 'Milestones & XP',
 };
 
+/** Position in the app history — a screen view, or an opened project detail */
+type HistoryEntry = ViewKey | { type: 'project'; projectId: number };
+
 const COLLAPSE_KEY = 'sidebar_collapsed';
 
 export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
@@ -43,14 +47,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const [activeView, setActiveView] = useState<ViewKey>('overview');
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>('all');
   const [openProject, setOpenProject] = useState<Project | null>(null);
+  const [teamMembers, setTeamMembers] = useState<MilestoneMember[]>([]);
   const [collapsed, setCollapsed] = useState<boolean>(() => localStorage.getItem(COLLAPSE_KEY) === '1');
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
 
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [profileRes, projectsRes] = await Promise.all([
+      const [profileRes, projectsRes, membersRes] = await Promise.all([
         api.get<User>('/user/profile'),
         api.get('/projects'),
+        api.get<MilestoneMember[]>('/organization/members').catch(() => ({ data: [] as MilestoneMember[] })),
       ]);
 
       setCurrentUser(profileRes.data);
@@ -60,6 +67,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
       const projectsData = projectsRes.data.data ? projectsRes.data.data : projectsRes.data;
       setProjects(projectsData);
+      setTeamMembers(membersRes.data);
 
       // Keep an open project in sync with fresh data
       setOpenProject((prevOpen) => {
@@ -115,6 +123,35 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const userRole = currentOrg?.pivot?.role || 'member';
   const isLeadOrOwner = userRole === 'owner' || userRole === 'admin';
 
+  const recordHistory = () => {
+    setHistory((h) => [
+      ...h,
+      openProject ? { type: 'project' as const, projectId: openProject.id } : activeView,
+    ]);
+  };
+
+  // Every screen keeps a way back — pop the last position off the history stack
+  const goBack = () => {
+    const prev = history[history.length - 1];
+    if (!prev) return;
+    setHistory(history.slice(0, -1));
+    if (typeof prev === 'object' && 'projectId' in prev) {
+      const p = projects.find((x) => x.id === prev.projectId);
+      if (p) {
+        setOpenProject(p);
+        setActiveView('projects');
+      } else {
+        setOpenProject(null);
+        setActiveView('projects');
+      }
+    } else {
+      setOpenProject(null);
+      setActiveView(prev);
+    }
+  };
+
+  const canGoBack = history.length > 0;
+
   const handleNavigate = (view: ViewKey) => {
     switch (view) {
       case 'create':
@@ -124,18 +161,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         setIsTeamModalOpen(true);
         break;
       default:
+        if (view !== activeView) {
+          recordHistory();
+        }
         if (view !== 'projects') setOpenProject(null);
         setActiveView(view);
     }
   };
 
   const handleCardClick = (filter: ProjectFilter) => {
+    if (activeView !== 'projects') recordHistory();
     setProjectFilter(filter);
     setOpenProject(null);
     setActiveView('projects');
   };
 
   const handleOpenProject = (p: Project) => {
+    if (openProject?.id !== p.id) {
+      recordHistory();
+    }
     setOpenProject(p);
     setActiveView('projects');
   };
@@ -166,11 +210,24 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
           <div className="px-6 py-3 flex justify-between items-center">
             <div>
-              <h1 className="text-base font-semibold text-gray-900 leading-tight">
+              <h1 className="text-base font-semibold text-gray-900 leading-tight flex items-center gap-2">
+                {canGoBack && (
+                  <button
+                    onClick={goBack}
+                    className="h-7 w-7 -mt-0.5 flex items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:text-gray-900 hover:border-gray-400 transition-colors"
+                    title="Back to previous screen"
+                  >
+                    <ArrowLeft size={14} />
+                  </button>
+                )}
                 {openProject ? openProject.name : VIEW_TITLES[activeView]}
               </h1>
               <p className="text-xs text-gray-500 capitalize">
-                Methodology: {currentOrg?.default_methodology || 'Kanban'}
+                {openProject ? (
+                  <>Project methodology: <span className="font-medium text-gray-700">{openProject.methodology || 'kanban'}</span></>
+                ) : (
+                  <>Default methodology: <span className="font-medium text-gray-700 capitalize">{currentOrg?.default_methodology || 'kanban'}</span></>
+                )}
               </p>
             </div>
 
@@ -219,6 +276,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                 setActiveView('projects');
               }}
               onProjectUpdated={loadDashboardData}
+              canManage={isLeadOrOwner}
+              userRole={userRole}
+              currentUserId={currentUser?.id}
             />
           )}
 
@@ -232,12 +292,44 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
               onOpenProject={handleOpenProject}
               onDeleteProject={handleDeleteProject}
               canManage={isLeadOrOwner}
+              userId={currentUser?.id}
             />
           )}
 
-          {!openProject && activeView === 'overview' && (
+          {!openProject && activeView === 'overview' && !isLeadOrOwner && (
             <div className="space-y-6">
-              {/* Summary cards — clickable, route to the Projects screen */}
+              {/* Members: their tasks & completions at a spot */}
+              <MyTasks
+                projects={projects}
+                userId={currentUser?.id}
+                loading={loading}
+                onOpenProject={handleOpenProject}
+                emptyLabel="Nothing on your plate right now — when work is assigned to you, it shows up here."
+              />
+
+              {/* Members: only projects they are currently on, with an overview link on each card */}
+              <section>
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-base font-semibold text-gray-900">My Projects</h2>
+                </div>
+                <ProjectsView
+                  projects={projects}
+                  loading={loading}
+                  filter="all"
+                  showFilters={false}
+                  onFilterChange={setProjectFilter}
+                  onOpenProject={handleOpenProject}
+                  onDeleteProject={handleDeleteProject}
+                  canManage={isLeadOrOwner}
+                  userId={currentUser?.id}
+                />
+              </section>
+            </div>
+          )}
+
+          {!openProject && activeView === 'overview' && isLeadOrOwner && (
+            <div className="space-y-6">
+              {/* Organization-wide summary cards — clickable, route to the Projects screen */}
               <SummaryCards projects={projects} onCardClick={handleCardClick} />
 
               {/* Analytics */}
@@ -246,31 +338,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                 <PriorityBars projects={projects} />
               </div>
 
-              {/* Milestone nudge */}
-              <MilestoneNudge projects={projects} onOpen={() => handleNavigate('milestones')} />
-
-              {/* Active projects list — members + deadlines */}
-              <section>
-                <div className="flex justify-between items-center mb-4">
-                  <h2 className="text-base font-semibold text-gray-900">Active Projects</h2>
-                  <button
-                    onClick={() => handleCardClick('all')}
-                    className="text-xs font-medium text-blue-600 hover:underline"
-                  >
-                    View all →
-                  </button>
+              {/* Owner's personal progress fills the left column; milestone highlight on the right */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+                <div className="min-w-0 flex flex-col">
+                  <MyTasks
+                    projects={projects}
+                    userId={currentUser?.id}
+                    fill
+                    title="Personal Progress"
+                    emptyLabel="You have no personal tasks assigned across projects."
+                  />
                 </div>
-                <ProjectsView
-                  projects={projects.filter((p) => p.status !== 'completed')}
-                  loading={loading}
-                  filter="all"
-                  showFilters={false}
-                  onFilterChange={setProjectFilter}
-                  onOpenProject={handleOpenProject}
-                  onDeleteProject={handleDeleteProject}
-                  canManage={isLeadOrOwner}
-                />
-              </section>
+                <div className="space-y-4">
+                  <MilestoneNudge projects={projects} onOpen={() => handleNavigate('milestones')} />
+                </div>
+              </div>
             </div>
           )}
 
@@ -284,7 +366,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
             <Methodologies currentOrg={currentOrg} />
           )}
           {!openProject && activeView === 'milestones' && (
-            <Milestones projects={projects} />
+            <Milestones
+              projects={projects}
+              currentUserId={currentUser?.id ?? null}
+              teamMembers={isLeadOrOwner ? teamMembers : []}
+            />
           )}
         </main>
       </div>
@@ -293,14 +379,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
       <TeamModal
         isOpen={isTeamModalOpen}
         onClose={() => setIsTeamModalOpen(false)}
+        userRole={userRole}
+        currentOrgName={currentOrg?.name}
+        onOrganizationUpdated={(name) =>
+          setCurrentOrg((prev) => (prev ? { ...prev, name } : prev))
+        }
       />
 
-      {/* Create Project Modal (via sidebar / header + button) */}
-      <CreateProjectModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreated={handleProjectCreated}
-      />
+              {/* Create Project Modal (via sidebar / header + button) */}
+              <CreateProjectModal
+                isOpen={isCreateModalOpen}
+                onClose={() => setIsCreateModalOpen(false)}
+                onCreated={handleProjectCreated}
+                defaultMethodology={currentOrg?.default_methodology ?? 'kanban'}
+              />
     </div>
   );
 };
