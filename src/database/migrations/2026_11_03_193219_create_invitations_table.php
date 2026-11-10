@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('invitations', function (Blueprint $table) {
-            $table->id();docker compose exec app php artisan migrate
+            $table->id();
             $table->foreignId('organization_id')->constrained()->cascadeOnDelete();
             $table->string('email');
             $table->enum('role', ['admin', 'member'])->default('member');
