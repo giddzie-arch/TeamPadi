@@ -13,28 +13,9 @@ class ProjectController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $orgIds = $user->organizations()->pluck('organizations.id');
-
-        // Members only see projects they currently work on (tasks assigned to them);
-        // owners/admins see everything in the organization plus their own projects.
-        $orgRole = $orgIds->isNotEmpty()
-            ? $user->organizations()->whereIn('organizations.id', $orgIds)->first()?->pivot->role
-            : null;
-
         $projects = Project::query()
+            ->visibleTo($request->user())
             ->with(['user:id,name,email', 'tasks.assignee:id,name,email'])
-            ->where(function ($query) use ($user, $orgIds, $orgRole) {
-                $query->where('user_id', $user->id);
-
-                if ($orgIds->isNotEmpty()) {
-                    if ($orgRole === 'member') {
-                        $query->orWhereHas('tasks', fn ($t) => $t->where('assigned_to', $user->id));
-                    } else {
-                        $query->orWhereIn('organization_id', $orgIds);
-                    }
-                }
-            })
             ->latest()
             ->paginate(10);
 
@@ -58,7 +39,7 @@ class ProjectController extends Controller
 
         return response()->json([
             'message' => 'Project created successfully.',
-            'data'    => $project,
+            'data' => $project,
         ], Response::HTTP_CREATED);
     }
 
@@ -68,7 +49,7 @@ class ProjectController extends Controller
         $inSameOrg = $project->organization_id
             && $user->organizations()->where('organizations.id', $project->organization_id)->exists();
 
-        if ($project->user_id !== $user->id && !$inSameOrg) {
+        if ($project->user_id !== $user->id && ! $inSameOrg) {
             return response()->json(['message' => 'Forbidden.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -91,22 +72,22 @@ class ProjectController extends Controller
         }
 
         $fields = $request->validate([
-            'name'        => 'required|string|min:3|max:100',
+            'name' => 'required|string|min:3|max:100',
             'description' => 'nullable|string|max:1000',
-            'status'      => 'nullable|in:draft,in_progress,completed',
+            'status' => 'nullable|in:draft,in_progress,completed',
             'methodology' => 'nullable|in:kanban,scrum,waterfall,simple',
         ]);
 
         $project->update([
-            'name'        => $fields['name'],
+            'name' => $fields['name'],
             'description' => $fields['description'] ?? null,
-            'status'      => $fields['status'] ?? $project->status,
+            'status' => $fields['status'] ?? $project->status,
             'methodology' => $fields['methodology'] ?? $project->methodology,
         ]);
 
         return response()->json([
             'message' => 'Project updated successfully.',
-            'data'    => $project,
+            'data' => $project,
         ], 200);
     }
 

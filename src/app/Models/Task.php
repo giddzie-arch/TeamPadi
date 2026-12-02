@@ -52,4 +52,15 @@ class Task extends Model
     {
         return $this->belongsTo(User::class, 'completed_by');
     }
+
+    /**
+     * Open tasks whose due date is already in the past.
+     */
+    public function scopeOverdue($query)
+    {
+        return $query
+            ->where('status', '!=', 'done')
+            ->whereNotNull('due_date')
+            ->whereDate('due_date', '<', now()->toDateString());
+    }
 }

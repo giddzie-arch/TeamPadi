@@ -208,7 +208,7 @@ export const TeamModal: React.FC<TeamModalProps> = ({
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide">
               Invite New Member
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="email"
                 required

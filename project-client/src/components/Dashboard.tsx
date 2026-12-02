@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/client';
-import type { Project, User, Organization } from '../types/index';
+import type { Project, User, Organization, OverdueReminder } from '../types/index';
 import { TeamModal } from './TeamModal';
 import { Sidebar, type ViewKey } from './Sidebar';
 import { CreateProjectModal } from './CreateProjectModal';
 import { ChatDropdown } from './ChatDropdown';
+import { ReminderAlerts } from './ReminderAlerts';
+import { MePaddi } from './MePaddi';
+import { CallCenter } from './CallCenter';
 import { ScheduleMeeting } from './ScheduleMeeting';
 import { UserSettings } from './UserSettings';
 import { ProjectsView, type ProjectFilter } from './ProjectsView';
@@ -13,8 +16,25 @@ import { MyTasks } from './MyTasks';
 import { Methodologies } from './Methodologies';
 import { Milestones, type MilestoneMember } from './Milestones';
 import { SummaryCards, StatusDonut, PriorityBars } from './ActivityCharts';
+import { ActivityLogView } from './ActivityLogView';
+import { CommandPalette, type CommandItem } from './CommandPalette';
 import { levelFromXp, xpFromStats, levelTitle } from '../lib/gamification';
-import { Plus, Trophy, ArrowLeft } from 'lucide-react';
+import {
+  ArrowLeft,
+  Calendar,
+  FolderKanban,
+  FolderPlus,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Plus,
+  Route,
+  Search,
+  Settings,
+  Trophy,
+  Users,
+} from 'lucide-react';
 
 interface DashboardProps {
   onLogout: () => void;
@@ -29,6 +49,7 @@ const VIEW_TITLES: Record<ViewKey, string> = {
   settings: 'User Settings',
   methodologies: 'Methodologies',
   milestones: 'Milestones & XP',
+  activity: 'Activity Log',
 };
 
 /** Position in the app history — a screen view, or an opened project detail */
@@ -40,6 +61,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentOrg, setCurrentOrg] = useState<Organization | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [reminders, setReminders] = useState<OverdueReminder[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
@@ -50,14 +72,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const [teamMembers, setTeamMembers] = useState<MilestoneMember[]>([]);
   const [collapsed, setCollapsed] = useState<boolean>(() => localStorage.getItem(COLLAPSE_KEY) === '1');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
 
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [profileRes, projectsRes, membersRes] = await Promise.all([
+      const [profileRes, projectsRes, membersRes, remindersRes] = await Promise.all([
         api.get<User>('/user/profile'),
         api.get('/projects'),
         api.get<MilestoneMember[]>('/organization/members').catch(() => ({ data: [] as MilestoneMember[] })),
+        api.get<OverdueReminder[]>('/reminders/overdue').catch(() => ({ data: [] as OverdueReminder[] })),
       ]);
 
       setCurrentUser(profileRes.data);
@@ -68,6 +93,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
       const projectsData = projectsRes.data.data ? projectsRes.data.data : projectsRes.data;
       setProjects(projectsData);
       setTeamMembers(membersRes.data);
+      setReminders(remindersRes.data);
 
       // Keep an open project in sync with fresh data
       setOpenProject((prevOpen) => {
@@ -83,6 +109,30 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   useEffect(() => {
     loadDashboardData();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+      }
+      if (event.key === 'Escape') {
+        setCommandOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth >= 1024) setMobileMenuOpen(false);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
   const handleProjectCreated = (newProject: Project) => {
@@ -122,6 +172,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   const userRole = currentOrg?.pivot?.role || 'member';
   const isLeadOrOwner = userRole === 'owner' || userRole === 'admin';
+  const isOwner = userRole === 'owner';
 
   const recordHistory = () => {
     setHistory((h) => [
@@ -153,12 +204,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const canGoBack = history.length > 0;
 
   const handleNavigate = (view: ViewKey) => {
+    setMobileMenuOpen(false);
     switch (view) {
       case 'create':
         if (isLeadOrOwner) setIsCreateModalOpen(true);
         break;
       case 'team':
-        setIsTeamModalOpen(true);
+        if (isLeadOrOwner) setIsTeamModalOpen(true);
+        break;
+      case 'activity':
+        if (isOwner) {
+          if (view !== activeView) recordHistory();
+          setOpenProject(null);
+          setActiveView('activity');
+        }
         break;
       default:
         if (view !== activeView) {
@@ -177,12 +236,119 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   };
 
   const handleOpenProject = (p: Project) => {
+    setMobileMenuOpen(false);
     if (openProject?.id !== p.id) {
       recordHistory();
     }
     setOpenProject(p);
     setActiveView('projects');
   };
+
+  const commandItems: CommandItem[] = [
+    {
+      id: 'nav-overview',
+      label: 'Dashboard Overview',
+      description: 'Go to your workspace overview',
+      keywords: 'home dashboard overview',
+      icon: LayoutDashboard,
+      action: () => handleNavigate('overview'),
+    },
+    {
+      id: 'nav-projects',
+      label: 'Projects',
+      description: 'Browse every project',
+      keywords: 'projects list',
+      icon: FolderKanban,
+      action: () => handleNavigate('projects'),
+    },
+  ];
+
+  if (isLeadOrOwner) {
+    commandItems.push(
+      {
+        id: 'nav-create',
+        label: 'Create Project',
+        description: 'Start a new project',
+        keywords: 'new project create',
+        icon: FolderPlus,
+        action: () => setIsCreateModalOpen(true),
+      },
+      {
+        id: 'nav-team',
+        label: 'Team Management',
+        description: 'Invite members and manage roles',
+        keywords: 'team members invite roles',
+        icon: Users,
+        action: () => handleNavigate('team'),
+      },
+    );
+  }
+
+  commandItems.push(
+    {
+      id: 'nav-schedule',
+      label: 'Schedule Meeting',
+      description: 'Plan a meeting with your team',
+      keywords: 'calendar meeting schedule',
+      icon: Calendar,
+      action: () => handleNavigate('schedule'),
+    },
+    {
+      id: 'nav-methodologies',
+      label: 'Methodologies',
+      description: 'Review delivery methodologies',
+      keywords: 'kanban scrum waterfall simple',
+      icon: Route,
+      action: () => handleNavigate('methodologies'),
+    },
+    {
+      id: 'nav-milestones',
+      label: 'Milestones & XP',
+      description: 'Track achievements and progress',
+      keywords: 'milestones xp gamification',
+      icon: Trophy,
+      action: () => handleNavigate('milestones'),
+    },
+    {
+      id: 'nav-settings',
+      label: 'User Settings',
+      description: 'Update your profile and preferences',
+      keywords: 'settings profile account',
+      icon: Settings,
+      action: () => handleNavigate('settings'),
+    },
+  );
+
+  if (isOwner) {
+    commandItems.push({
+      id: 'nav-activity',
+      label: 'Activity Log',
+      description: 'Review every change in your organization',
+      keywords: 'audit activity history log owner',
+      icon: History,
+      action: () => handleNavigate('activity'),
+    });
+  }
+
+  projects.forEach((project) => {
+    commandItems.push({
+      id: `project-${project.id}`,
+      label: project.name,
+      description: `Open project · ${project.status.replace('_', ' ')}`,
+      keywords: `project ${project.methodology ?? ''}`,
+      icon: FolderKanban,
+      action: () => handleOpenProject(project),
+    });
+  });
+
+  commandItems.push({
+    id: 'logout',
+    label: 'Log Out',
+    description: 'Sign out of this workspace',
+    keywords: 'logout sign out exit',
+    icon: LogOut,
+    action: handleLogout,
+  });
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -198,19 +364,38 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         userName={currentUser?.name ?? ''}
         userRole={userRole}
         canCreate={isLeadOrOwner}
+        canManageTeam={isLeadOrOwner}
+        canViewActivity={isOwner}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
+
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 z-40 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
 
       {/* Main Column */}
       <div
         className={`min-h-screen flex flex-col transition-all duration-200 ${
-          collapsed ? 'ml-[68px]' : 'ml-64'
+          collapsed ? 'lg:ml-[68px]' : 'lg:ml-64'
         }`}
       >
         {/* Top Workspace Header */}
         <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
-          <div className="px-6 py-3 flex justify-between items-center">
-            <div>
-              <h1 className="text-base font-semibold text-gray-900 leading-tight flex items-center gap-2">
+          <div className="px-4 sm:px-6 py-3 flex justify-between items-center gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden h-9 w-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 shrink-0"
+                aria-label="Open menu"
+              >
+                <Menu size={18} />
+              </button>
+              <div className="min-w-0">
+              <h1 className="text-base font-semibold text-gray-900 leading-tight flex items-center gap-2 truncate">
                 {canGoBack && (
                   <button
                     onClick={goBack}
@@ -222,31 +407,52 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                 )}
                 {openProject ? openProject.name : VIEW_TITLES[activeView]}
               </h1>
-              <p className="text-xs text-gray-500 capitalize">
+              <p className="text-xs text-gray-500 capitalize hidden sm:block truncate">
                 {openProject ? (
                   <>Project methodology: <span className="font-medium text-gray-700">{openProject.methodology || 'kanban'}</span></>
                 ) : (
                   <>Default methodology: <span className="font-medium text-gray-700 capitalize">{currentOrg?.default_methodology || 'kanban'}</span></>
                 )}
               </p>
+              </div>
             </div>
 
-            <div className="flex items-center space-x-3">
-              <ChatDropdown projects={projects} />
+            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+              <button
+                onClick={() => setCommandOpen(true)}
+                className="hidden sm:flex h-9 items-center gap-2 px-3 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-100 transition-colors"
+                title="Search menus and projects (Ctrl/Cmd + K)"
+              >
+                <Search size={15} />
+                <span className="text-[11px] font-medium">Search</span>
+                <kbd className="text-[10px] border border-gray-200 rounded px-1">⌘K</kbd>
+              </button>
+              <button
+                onClick={() => setCommandOpen(true)}
+                className="sm:hidden h-9 w-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"
+                aria-label="Open command palette"
+              >
+                <Search size={17} />
+              </button>
+              <ChatDropdown
+                projects={projects}
+                currentUserId={currentUser?.id}
+                members={teamMembers}
+              />
 
               {isLeadOrOwner && (
                 <button
                   onClick={() => setIsCreateModalOpen(true)}
-                  className="h-9 px-3 flex items-center gap-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors shadow-sm"
+                  className="h-9 px-2 sm:px-3 flex items-center gap-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors shadow-sm"
                   title="Create a new project"
                 >
                   <Plus size={16} strokeWidth={2.5} />
-                  New
+                  <span className="hidden sm:inline">New</span>
                 </button>
               )}
 
               <span
-                className={`text-xs px-2.5 py-1 rounded-full font-medium tracking-wide uppercase ${
+                className={`hidden sm:inline-flex text-xs px-2.5 py-1 rounded-full font-medium tracking-wide uppercase ${
                   userRole === 'owner'
                     ? 'bg-purple-100 text-purple-800 border border-purple-200'
                     : userRole === 'admin'
@@ -260,7 +466,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           </div>
         </header>
 
-        <main className="flex-1 px-6 py-6">
+        <main className="flex-1 px-4 sm:px-6 py-4 sm:py-6">
           {error && (
             <div className="mb-6 bg-red-50 text-red-700 p-3 rounded-md text-sm border border-red-200">
               {error}
@@ -294,6 +500,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
               canManage={isLeadOrOwner}
               userId={currentUser?.id}
             />
+          )}
+
+          {/* Overdue reminders stay on the task owner's dashboard until cleared */}
+          {!openProject && activeView === 'overview' && reminders.length > 0 && (
+            <div className="mb-6">
+              <ReminderAlerts
+                reminders={reminders}
+                onOpenProject={(projectId) => {
+                  const target = projects.find((p) => p.id === projectId);
+                  if (target) handleOpenProject(target);
+                }}
+                onChanged={loadDashboardData}
+              />
+            </div>
           )}
 
           {!openProject && activeView === 'overview' && !isLeadOrOwner && (
@@ -359,6 +579,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           {!openProject && activeView === 'schedule' && (
             <ScheduleMeeting currentUser={currentUser} />
           )}
+          {!openProject && activeView === 'activity' && isOwner && (
+            <ActivityLogView />
+          )}
           {!openProject && activeView === 'settings' && (
             <UserSettings currentUser={currentUser} currentOrg={currentOrg} />
           )}
@@ -377,7 +600,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
       {/* Team Management Modal */}
       <TeamModal
-        isOpen={isTeamModalOpen}
+        isOpen={isTeamModalOpen && isLeadOrOwner}
         onClose={() => setIsTeamModalOpen(false)}
         userRole={userRole}
         currentOrgName={currentOrg?.name}
@@ -393,6 +616,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                 onCreated={handleProjectCreated}
                 defaultMethodology={currentOrg?.default_methodology ?? 'kanban'}
               />
+
+      {/* MePaddi — project information & completion coach */}
+      <MePaddi projects={projects} />
+
+      {/* WebRTC audio / video calls (group + direct) */}
+      <CallCenter currentUserId={currentUser?.id} />
+
+      {/* Command palette */}
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        items={commandItems}
+      />
     </div>
   );
 };

@@ -361,7 +361,7 @@ export const ProjectDetail: React.FC<ProjectDetailProps> = ({
             </span>
           </button>
         </div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <select
             value={priority}
             onChange={(e) => setPriority(e.target.value as any)}

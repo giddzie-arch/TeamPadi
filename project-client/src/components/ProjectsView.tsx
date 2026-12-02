@@ -160,7 +160,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </p>
 
                     {/* Meta: members + deadline */}
-                    <div className="flex items-center gap-6 mt-2.5">
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5 mt-2.5">
                       <div className="flex items-center gap-1.5">
                         <div className="flex -space-x-1.5">
                           {members.slice(0, 4).map((m) => (

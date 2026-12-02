@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\OrganizationInvitationMail;
 use App\Models\Invitation;
 use App\Models\User;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
-use App\Mail\OrganizationInvitationMail;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 class InvitationController extends Controller
 {
@@ -17,12 +17,12 @@ class InvitationController extends Controller
         $user = $request->user()->load('organizations');
         $org = $user->organizations->first();
 
-        if (!$org) {
+        if (! $org) {
             return response()->json([], 200);
         }
 
         $members = $org->users()
-            ->select('users.id', 'users.name', 'users.email', 'organization_user.role')
+            ->select('users.id', 'users.name', 'users.email', 'users.last_seen_at', 'organization_user.role')
             ->get();
 
         return response()->json($members, 200);
@@ -38,7 +38,7 @@ class InvitationController extends Controller
         $user = $request->user()->load('organizations');
         $org = $user->organizations->first();
 
-        if (!$org) {
+        if (! $org) {
             return response()->json(['message' => 'No active organization.'], 422);
         }
 
@@ -48,7 +48,7 @@ class InvitationController extends Controller
         }
 
         $memberPivot = $member->organizations()->where('organizations.id', $org->id)->first()?->pivot;
-        if (!$memberPivot) {
+        if (! $memberPivot) {
             return response()->json(['message' => 'The selected user is not a member of this organization.'], 422);
         }
 
@@ -59,8 +59,8 @@ class InvitationController extends Controller
         $org->users()->updateExistingPivot($member->id, ['role' => $fields['role']]);
 
         return response()->json([
-            'message' => "Role updated successfully.",
-            'member'  => ['id' => $member->id, 'name' => $member->name, 'email' => $member->email, 'role' => $fields['role']],
+            'message' => 'Role updated successfully.',
+            'member' => ['id' => $member->id, 'name' => $member->name, 'email' => $member->email, 'role' => $fields['role']],
         ], 200);
     }
 
@@ -74,19 +74,19 @@ class InvitationController extends Controller
         $user = $request->user()->load('organizations');
         $org = $user->organizations->first();
 
-        if (!$org) {
+        if (! $org) {
             return response()->json(['message' => 'No active organization.'], 422);
         }
 
         $callerRole = $org->pivot->role ?? 'member';
-        if (!in_array($callerRole, ['owner', 'admin'])) {
+        if (! in_array($callerRole, ['owner', 'admin'])) {
             return response()->json(['message' => 'Unauthorized. Only the owner or admins can rename the team.'], 403);
         }
 
         $org->update(['name' => $fields['name']]);
 
         return response()->json([
-            'message'      => 'Team renamed successfully.',
+            'message' => 'Team renamed successfully.',
             'organization' => $org,
         ], 200);
     }
@@ -101,16 +101,16 @@ class InvitationController extends Controller
         $user = $request->user()->load('organizations');
         $org = $user->organizations->first();
 
-        if (!$org) {
+        if (! $org) {
             return response()->json(['message' => 'No active organization.'], 422);
         }
 
         $callerRole = $org->pivot->role ?? 'member';
-        if (!in_array($callerRole, ['owner', 'admin'])) {
+        if (! in_array($callerRole, ['owner', 'admin'])) {
             return response()->json(['message' => 'Unauthorized. Only the owner or admins can edit member names.'], 403);
         }
 
-        if (!$org->users()->where('users.id', $member->id)->exists()) {
+        if (! $org->users()->where('users.id', $member->id)->exists()) {
             return response()->json(['message' => 'The selected user is not a member of this organization.'], 422);
         }
 
@@ -118,7 +118,7 @@ class InvitationController extends Controller
 
         return response()->json([
             'message' => 'Member name updated successfully.',
-            'member'  => ['id' => $member->id, 'name' => $member->name, 'email' => $member->email],
+            'member' => ['id' => $member->id, 'name' => $member->name, 'email' => $member->email],
         ], 200);
     }
 
@@ -127,15 +127,15 @@ class InvitationController extends Controller
     {
         $invitation = Invitation::with('organization')->where('token', $token)->first();
 
-        if (!$invitation) {
+        if (! $invitation) {
             return response()->json(['message' => 'Invalid or expired invitation.'], 404);
         }
 
         return response()->json([
-            'email'            => $invitation->email,
-            'role'             => $invitation->role,
-            'organization_name'=> $invitation->organization->name,
-            'registered'       => User::where('email', $invitation->email)->exists(),
+            'email' => $invitation->email,
+            'role' => $invitation->role,
+            'organization_name' => $invitation->organization->name,
+            'registered' => User::where('email', $invitation->email)->exists(),
         ], 200);
     }
 
@@ -148,7 +148,7 @@ class InvitationController extends Controller
 
         $invitation = Invitation::where('token', $fields['token'])->first();
 
-        if (!$invitation) {
+        if (! $invitation) {
             return response()->json(['message' => 'Invalid or expired invitation.'], 404);
         }
 
@@ -166,9 +166,9 @@ class InvitationController extends Controller
         $invitation->update(['accepted_at' => now()]);
 
         return response()->json([
-            'message'          => "Welcome to {$org->name}!",
-            'organization'     => $org,
-            'organization_role'=> $invitation->role,
+            'message' => "Welcome to {$org->name}!",
+            'organization' => $org,
+            'organization_role' => $invitation->role,
         ], 200);
     }
 
@@ -176,18 +176,18 @@ class InvitationController extends Controller
     {
         $fields = $request->validate([
             'email' => 'required|email',
-            'role'  => 'nullable|in:admin,member',
+            'role' => 'nullable|in:admin,member',
         ]);
 
         $user = $request->user()->load('organizations');
         $org = $user->organizations->first();
 
-        if (!$org) {
+        if (! $org) {
             return response()->json(['message' => 'No active organization.'], 422);
         }
 
         $callerRole = $org->pivot->role ?? 'member';
-        if (!in_array($callerRole, ['owner', 'admin'])) {
+        if (! in_array($callerRole, ['owner', 'admin'])) {
             return response()->json(['message' => 'Unauthorized. Only admins can invite members.'], 403);
         }
 
@@ -195,7 +195,7 @@ class InvitationController extends Controller
             return response()->json(['message' => 'User is already a member of this organization.'], 422);
         }
 
-$token = Str::random(40);
+        $token = Str::random(40);
 
         $invitation = Invitation::updateOrCreate(
             ['organization_id' => $org->id, 'email' => $fields['email']],
@@ -207,6 +207,7 @@ $token = Str::random(40);
         if ($existingUser) {
             $org->users()->syncWithoutDetaching([$existingUser->id => ['role' => $invitation->role]]);
             $invitation->update(['accepted_at' => now()]);
+
             return response()->json(['message' => "User {$existingUser->name} added to team directly."], 201);
         }
 
